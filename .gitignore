@@ -1,0 +1,12 @@
+.DS_Store
+.env*
+.claude/hooks/.state/
+__pycache__/
+video/
+TGS_site/
+
+# 軽量化前のサムネ原本（38MB超。配信には使わないのでリポジトリに載せない）
+assets/games/_original/
+
+# メンバーの作業ログ（個人情報を含むため、手元にだけ残してGitHubには載せない）
+logs/
