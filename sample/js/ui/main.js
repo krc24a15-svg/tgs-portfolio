@@ -1255,6 +1255,7 @@ KRC.onHit = (hit, x, y) => {
 
   if (hit.kind === 'panel'){
     panelBeam(hit.from, hit.to);
+    if (hit.from2) panelBeam(hit.from2, hit.to);   // 左右の砲から同時に撃っている
     sfx('hit');
     panelDamage++;
     if (panelDamage >= PANEL_BREAK_HITS){ breakPanel(); }

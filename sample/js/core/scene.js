@@ -840,14 +840,89 @@ const droneGeo = new THREE.OctahedronGeometry(0.3, 0);
 const droneMat = new THREE.MeshStandardMaterial({
   color:0x1a0d0d, emissive:0xff4422, emissiveIntensity:1.8, metalness:.7, roughness:.3
 });
-for (let i=0, n=(LOW?4:8); i<n; i++){
+/* 以前は機体の周り360度を旋回させていたが、前を向いた視界にほとんど入らず、
+   そもそも表示を戻す処理も無かったため「撃つ相手がいない」状態だった。
+   今は「画面の奥から群れで近づいてくる」形にしている（ポートフォリオ化で変更）。
+   ・搭乗すると少し間を置いて最初の群れが出る
+   ・全機倒すと、少し間を置いて次の群れが来る
+   ・倒されずに近づききった機体は、奥へ戻って出直す */
+const DRONE_SCALE = 1.5;             // 遠くでも見えるよう、元の大きさより大きめに
+const WAVE = {
+  size: LOW ? 3 : 5,                 // 1つの群れの機数（スマホは描画負荷を抑えて少なめ）
+  nearDist: 3.2,                     // ここまで近づいたら奥へ戻る
+  farMin: 18, farMax: 26,            // 出てくる奥行き
+  speedMin: 2.4, speedMax: 3.6,      // 近づく速さ（m/s相当）
+  gap: 1.4,                          // 全滅してから次の群れまでの秒数
+  timer: -1,                         // 次の群れまでの残り秒（-1 = 待っていない）
+  pending: 0,                        // 時間差で出している途中の残り機数
+  id: 0,                             // 群れの通し番号（古い出現予約を見分ける）
+};
+for (let i=0; i<WAVE.size; i++){
   const m = new THREE.Mesh(droneGeo, droneMat);
-  m.userData = {drone:true, alive:true, a:Math.random()*Math.PI*2, r:5+Math.random()*5, y:1.2+Math.random()*3, spd:.3+Math.random()*.35, z:4+Math.random()*8};
+  m.scale.setScalar(DRONE_SCALE);
+  m.userData = {drone:true, alive:false, vel:new THREE.Vector3(), phase:Math.random()*Math.PI*2, sway:.6+Math.random()*.8};
   m.visible = false;
   scene.add(m);
   drones.push(m);
 }
 function setDronesVisible(v){ drones.forEach(d => d.visible = v && d.userData.alive); }
+
+/* 1機を、今カメラが向いている方向の奥に出す。視野の中に収まる範囲でばらけさせ、
+   カメラの少し手前（nearDist）に向かってまっすぐ近づく速度を持たせる。 */
+const _fwd = new THREE.Vector3(), _right = new THREE.Vector3(), _up = new THREE.Vector3(), _camPos = new THREE.Vector3();
+function spawnDrone(d){
+  camera.getWorldPosition(_camPos);
+  camera.getWorldDirection(_fwd);
+  _right.crossVectors(_fwd, camera.up).normalize();
+  _up.crossVectors(_right, _fwd).normalize();
+  const dist = WAVE.farMin + Math.random()*(WAVE.farMax - WAVE.farMin);
+  const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov/2)) * dist;
+  const halfW = halfH * camera.aspect;
+  const x = (Math.random()*2-1) * halfW * .65, y = (Math.random()*2-1) * halfH * .5;
+  d.position.copy(_camPos).addScaledVector(_fwd, dist).addScaledVector(_right, x).addScaledVector(_up, y);
+  /* 向かう先：カメラの手前、少しだけ中央寄り（画面の外へ逃げていかないように） */
+  const goal = _camPos.clone().addScaledVector(_fwd, WAVE.nearDist*.8).addScaledVector(_right, x*.12).addScaledVector(_up, y*.12);
+  const speed = WAVE.speedMin + Math.random()*(WAVE.speedMax - WAVE.speedMin);
+  d.userData.vel.subVectors(goal, d.position).normalize().multiplyScalar(speed);
+  d.userData.alive = true;
+  d.visible = mode === 'cockpit';
+}
+function startWave(){
+  WAVE.timer = -1;
+  /* 一斉に出ると重なって見えるので、少しずつずらして出す。出し終わるまでは
+     「全滅＝次の群れ」の判定をしない（出している途中に0機と数えてしまうため） */
+  WAVE.pending = drones.length;
+  const id = ++WAVE.id;
+  drones.forEach((d, i) => setTimeout(() => {
+    if (id !== WAVE.id) return;      // 降機・再搭乗で新しい群れに切り替わった後の古い予約は無視
+    WAVE.pending--;
+    if (mode === 'cockpit') spawnDrone(d);
+  }, i*260));
+}
+function stopWaves(){
+  WAVE.id++;                         // 出している途中の予約も無効にする
+  WAVE.pending = 0;
+  WAVE.timer = -1;
+  drones.forEach(d => { d.userData.alive = false; d.visible = false; });
+}
+/* 毎フレーム（コックピット中だけ）：前進＋左右の揺れ、近づききったら出直し、全滅したら次の群れ */
+function updateDrones(dt, t){
+  let alive = 0;
+  camera.getWorldPosition(_camPos);
+  drones.forEach(d => {
+    const u = d.userData;
+    if (!u.alive) return;
+    alive++;
+    d.position.addScaledVector(u.vel, dt);
+    d.position.y += Math.sin(t*2.2 + u.phase) * u.sway * dt;
+    d.rotation.y += dt*1.8; d.rotation.x += dt*1.1;
+    if (d.position.distanceTo(_camPos) < WAVE.nearDist) spawnDrone(d);
+  });
+  if (alive === 0 && !WAVE.pending){
+    if (WAVE.timer < 0) WAVE.timer = WAVE.gap;
+    else if ((WAVE.timer -= dt) <= 0) startWave();
+  }
+}
 
 /* =========================================================
    自機の腕（カメラに追従する一人称ウェポン）
@@ -904,52 +979,32 @@ const sparks = [];
 const recoil = {x:0, y:0};
 let aimHover = null;                 // 現在照準が重なっている対象（PCのホバー判定用）
 
-/* 一人称視点でのパンチ演出（コックピット中は機体本体を隠しているため、
-   カメラに追従する腕オブジェクト側でモーションを再生する） */
-const strikeAnim = {type:null, t:0, armIdx:0, swingHigh:-2.0};
-const PUNCH_DUR = 0.22;
-/* 振り上げ角度（最高点）を、角度を少しずつ振りながら実際にカメラへ投影して自動決定する。
-   固定値だと画面端で切れたり、視線軸に近づいて縮んで見えたりするため、
-   ①NDCが画面端(x/y)を超える ②カメラの裏へ回り込む(project().z>1)
-   ③投影上の見かけの長さ（支点→刃先の画面ピクセル距離）が縮み始める
-   のいずれか直前で止まる角度を都度計算する。 */
-function computeSwingHigh(g){
-  const swing = g.userData.swing, tip = g.userData.tip;
-  const savedRot = swing.rotation.x;
-  const pivotWorld = g.getWorldPosition(new THREE.Vector3());
-  const pivotNdc = pivotWorld.clone().project(camera);
-  const pivotPx = {x:(pivotNdc.x*.5+.5)*innerWidth, y:(-pivotNdc.y*.5+.5)*innerHeight};
-
-  let best = 0, bestLen = 0;
-  for (let a = 0; a > -Math.PI*0.95; a -= 0.02){
-    swing.rotation.x = a;
-    swing.updateMatrixWorld(true);
-    const tipWorld = tip.getWorldPosition(new THREE.Vector3());
-    const ndc = tipWorld.clone().project(camera);
-    if (ndc.z > 1) break;                                          // カメラの裏側に回り込んだ
-    if (Math.abs(ndc.y) > 0.92) break;                              // 画面上端／下端に到達（X軸回転ではX位置は変化しないためY方向のみ判定）
-    const px = (ndc.x*.5+.5)*innerWidth, py = (-ndc.y*.5+.5)*innerHeight;
-    const len = Math.hypot(px-pivotPx.x, py-pivotPx.y);
-    if (bestLen > 0 && len < bestLen*0.97) break;                  // 見かけの長さが縮み始めた
-    bestLen = Math.max(bestLen, len);
-    best = a;
-  }
-  swing.rotation.x = savedRot;
-  swing.updateMatrixWorld(true);
-  return best;
+/* 一人称視点の砲身（左右の刃）。以前は撃つたびに左右交互に、照準と関係なく
+   同じ角度へ振り上げていたため、狙った所と刃の向きがずれて見えていた。
+   今は両方の刃がいつも照準の方を向き、撃つと左右同時にビームを出して
+   照準の位置で交わる。撃った瞬間は刃が少し後ろへ下がる（反動）。 */
+const AIM_DIST = 12;                 // 何も無い所を狙ったときに、刃が向く先までの距離
+const RECOIL_BACK = .16;             // 撃った瞬間に刃が下がる量
+const _aimPt = new THREE.Vector3(), _aimLocal = new THREE.Vector3(), _aimDir = new THREE.Vector3();
+const _aimQ = new THREE.Quaternion();
+const BLADE_AXIS = new THREE.Vector3(0, 0, -1);   // 刃の先端が向いている軸（swingの-Z）
+/* 照準の画面座標の先にある「狙っている点」（ワールド座標）。何かに当たっていれば
+   その点、何も無ければ AIM_DIST 先の点 */
+function aimPoint(px, py, out){
+  ndc.x = (px/innerWidth)*2 - 1;
+  ndc.y = -(py/innerHeight)*2 + 1;
+  raycaster.setFromCamera(ndc, camera);
+  return raycaster.ray.at(AIM_DIST, out);
 }
-/* 探索は約150回のマトリクス更新＋投影になるので、撃つたびには回さない。
-   結果は画面サイズ（＝画角と縦横比）が変わらない限り同じなので、
-   腕ごとにキャッシュし、リサイズ時だけ捨てる。 */
-const swingHighCache = [null, null];
-function invalidateSwingHigh(){ swingHighCache[0] = swingHighCache[1] = null; }
-function triggerStrikeAnim(){
-  strikeAnim.type = 'Punch';
-  strikeAnim.t = 0;
-  strikeAnim.armIdx = strikeAnim.armIdx ? 0 : 1;   // 左右交互に突き出す
-  const i = strikeAnim.armIdx;
-  if (swingHighCache[i] === null) swingHighCache[i] = computeSwingHigh(armParts[i]);
-  strikeAnim.swingHigh = swingHighCache[i];
+/* 刃1本を、ワールド座標の点へ向ける。k=1 で即座に、0<k<1 で少しずつ */
+function aimBlade(g, worldPt, k){
+  const swing = g.userData.swing;
+  g.updateMatrixWorld(true);
+  _aimLocal.copy(worldPt);
+  g.worldToLocal(_aimLocal);
+  _aimDir.subVectors(_aimLocal, swing.position).normalize();
+  _aimQ.setFromUnitVectors(BLADE_AXIS, _aimDir);
+  swing.quaternion.slerp(_aimQ, k);
 }
 /* 機体の向き（降機してもそのまま保持する）。移動はしないので yaw だけ持つ */
 const pilot = {yaw:0};
@@ -1044,7 +1099,7 @@ const LASER = {
   speed: 60,          // 飛翔速度（m/s相当）：着弾まで数フレームかけて見えるよう抑えめに
   headLen: 0.4,        // 先端（弾体）の長さ：細い光線の先端
   trailLen: 3.6,        // 末尾（トレイル）の長さ：長めに引いて飛翔感を出す
-  thickness: 0.022,     // 太さ（旧実装より大幅に細く）
+  thickness: 0.034,     // 太さ（左右同時発射でビームを主役にするため、少し太くした）
   maxLife: 1.4,          // タイムアウト（秒）：目標に届かなくても消す
   missDist: 6,            // 外れた場合に飛ばす距離
 };
@@ -1165,37 +1220,47 @@ KRC.fire = (px, py) => {
   ndc.y = -(py/innerHeight)*2 + 1;
 
   play('Punch');
-  triggerStrikeAnim();
   recoil.x += (Math.random()-.5)*.005;
   recoil.y += .008;
 
-  /* アーム先端からのビーム発射。発射点は今まさに突き出す腕の刃先。
-     色は固定せず、現在のページテーマ(themeColor)に追従させる。 */
-  const beamOrigin = armParts[strikeAnim.armIdx].userData.tip.getWorldPosition(new THREE.Vector3());
-
+  /* まず「どこに撃つか」を決める（ドローン → ゲート → 何も無い所の順） */
   const drone = droneAt(px, py);
+  raycaster.setFromCamera(ndc, camera);
+  const hit = drone ? null : raycaster.intersectObjects(gates.filter(g => g.userData.alive), false)[0];
+  const target = drone ? drone.position.clone()
+               : hit   ? hit.point.clone()
+               : aimPoint(px, py, new THREE.Vector3());
+
+  /* 左右の刃をその点へ向け切ってから、両方の刃先から同時にビームを出す。
+     色は固定せず、現在のページテーマ(themeColor)に追従させる。 */
+  const origins = armParts.map(g => {
+    aimBlade(g, target, 1);
+    g.userData.kick = RECOIL_BACK;
+    g.userData.swing.updateMatrixWorld(true);
+    return g.userData.tip.getWorldPosition(new THREE.Vector3());
+  });
+  /* 着弾の閃光は1回で十分なので、2本のうち1本目だけに着弾処理を持たせる */
+  const fireBoth = (to, impact, opts) => origins.forEach((o, i) => shootLaser(o, to, themeColor, impact && i === 0, opts));
+
   if (drone){
     const u = drone.userData;
-    u.alive = false; drone.visible = false;
-    shootLaser(beamOrigin, drone.position.clone(), themeColor, true, {color:0xff6633, n:26, spread:5});
-    setTimeout(()=>{ u.alive = true; if (KRC.mode==='cockpit') drone.visible = true; }, 4000);
+    u.alive = false; drone.visible = false;   // 次の群れは updateDrones が出す
+    fireBoth(target, true, {color:0xff6633, n:32, spread:6});
     return {kind:'drone', score:50};
   }
 
-  raycaster.setFromCamera(ndc, camera);
-  const hit = raycaster.intersectObjects(gates.filter(g => g.userData.alive), false)[0];
   if (!hit){
     /* 開いているページの面を撃った場合。
        ページは素のDOMとして画面の手前にあり、WebGLの光は裏に隠れてしまうので、
-       弾道と着弾はUI側にDOMで描いてもらう（発射点の画面座標を渡す）。 */
-    if (overPanelPx(px, py)) return {kind:'panel', from:toScreen(beamOrigin), to:{x:px, y:py}};
-    shootLaser(beamOrigin, raycaster.ray.at(6, new THREE.Vector3()), themeColor, false);
+       弾道と着弾はUI側にDOMで描いてもらう（左右の発射点の画面座標を渡す）。 */
+    if (overPanelPx(px, py)) return {kind:'panel', from:toScreen(origins[0]), from2:toScreen(origins[1]), to:{x:px, y:py}};
+    fireBoth(target, false);
     return null;
   }
 
   const u = hit.object.userData;
   u.alive = false; hit.object.visible = false;
-  shootLaser(beamOrigin, hit.point.clone(), themeColor, true, {n:40, spread:7});
+  fireBoth(target, true, {n:40, spread:7});
   /* 撃ち抜いたゲートはページを閉じるまで伏せておき、閉じたら元の位置へ戻る */
   KRC.setPanelGate(hit.object);
   KRC.onGateSelect(u.key);
@@ -1277,6 +1342,9 @@ function enterCockpit(){
   hangar.visible = false;
   grid.visible = false;
   fogBase = FOG_COCKPIT;
+  /* 乗り込んで視界が落ち着いてから、最初の群れを出す */
+  stopWaves();
+  WAVE.timer = 0.8;
 }
 function leaveCockpit(){
   mode = 'browse';
@@ -1289,7 +1357,7 @@ function leaveCockpit(){
   hangar.visible = true;
   grid.visible = true;
   setGatesVisible(false);
-  setDronesVisible(false);
+  stopWaves();
   fogBase = FOG_BROWSE;
   /* オープニング明けと同じく、フェードなしで即Idleの1コマ目に固定する。
      browse中はmixerの更新自体を止めるので、フェードを指定してもここでしか
@@ -2425,7 +2493,7 @@ function leaveCockpitVisuals(){
   hatch.visible = false;
   arms.visible = false;
   setGatesVisible(false);
-  setDronesVisible(false);
+  stopWaves();
 }
 
 /* =========================================================
@@ -2538,6 +2606,12 @@ KRC.getRadar = () => {
   };
 };
 
+/* 動作確認・デモ撮影用：今見えている敵の画面上の位置（見た目や動きには影響しない） */
+KRC.getDroneTargets = () => drones
+  .filter(d => d.userData.alive && d.visible)
+  .map(d => { _dv.copy(d.position).project(camera); return _dv.z > 1 ? null : toScreen(d.position); })
+  .filter(Boolean);
+
 KRC.setTheme = (r,g,b) => {
   themeColor.setRGB(r/255, g/255, b/255);
   themeLight.color.copy(themeColor);
@@ -2584,9 +2658,8 @@ function animate(){
     KRC.onRobotHover(raycaster.intersectObject(robot.root, true).length > 0);
   }
 
-  // ゲートの浮遊とビルボード／ドローンは機体の周囲を旋回
+  // ゲートの浮遊とビルボード／ドローンは奥から近づいてくる（コックピット中だけ）
   if (mode === 'cockpit' || mode === 'boarding'){
-    const base = basePos();
     gates.forEach(g => {
       if (!g.visible) return;
       const u = g.userData;
@@ -2596,16 +2669,7 @@ function animate(){
       g.lookAt(camera.position);
       g.scale.setScalar(1 + (hover ? .16 : 0));
     });
-    drones.forEach(d => {
-      const u = d.userData;
-      u.a += u.spd*dt;
-      d.position.set(
-        base.x + Math.cos(u.a)*u.r,
-        u.y + Math.sin(t*1.5+u.a)*.3,
-        base.z + Math.sin(u.a)*u.r
-      );
-      d.rotation.y += dt*1.8; d.rotation.x += dt*1.1;
-    });
+    if (mode === 'cockpit') updateDrones(dt, t);
   }
 
   updateAimHover();
@@ -2619,13 +2683,15 @@ function animate(){
     hatch.rotation.y = pilot.yaw + FACE_OFFSET;
   }
 
-  // 腕：スウェイ（肩は動かさない）＋刃の振り上げ演出
+  // 腕：スウェイ（肩は動かさない）＋刃はいつも照準の方を向く＋撃った瞬間の反動
   if (arms.visible){
     /* 腕の揺れは「見回している量」に連動させる。スマホではカーソルが動かないので
        KRC.pointer ではなく view から -.5〜.5 相当に戻して使う。 */
     const mx = KRC.touch ? clamp(-view.yaw/LOOK_YAW, -.5, .5)      : (KRC.pointer.x/innerWidth  - .5);
     const my = KRC.touch ? clamp(-view.pitchU/LOOK_PITCH, -.5, .5) : (KRC.pointer.y/innerHeight - .5);
-    armParts.forEach((g, i) => {
+    /* 狙っている点は KRC.aim（PC＝カーソル／スマホ＝画面中央の照準） */
+    aimPoint(KRC.aim.x, KRC.aim.y, _aimPt);
+    armParts.forEach(g => {
       const h = g.userData.home;
       /* 肩から先（gの位置・関節）はここでは動かさず、視線に応じた自然な揺れのみ */
       g.position.set(
@@ -2636,24 +2702,18 @@ function animate(){
       g.rotation.x = g.userData.rot.x;
       g.rotation.z = g.userData.rot.z - mx*.06;
 
-      /* 「腕以降」＝刃だけが肩を支点に、下から上へ一気に振り上がる（寄り道せず最初から頂点へ）。
-         攻撃終了後（非active）は素早く待機姿勢へ戻す。 */
-      const active = strikeAnim.type === 'Punch' && i === strikeAnim.armIdx;
-      const target = active ? strikeAnim.swingHigh * easeOut(Math.min(1, strikeAnim.t)) : 0;
-      const chase = active ? 26 : 20;
-      g.userData.swing.rotation.x += (target - g.userData.swing.rotation.x) * Math.min(1, dt*chase);
+      /* 刃は照準の先へ少し遅れてついてくる（砲塔のような追従） */
+      aimBlade(g, _aimPt, Math.min(1, dt*14));
 
-      /* 振り上げに合わせて、刃先にテーマカラーの残光を飛ばす（発射の余韻） */
-      if (active){
+      /* 反動：撃った瞬間に後ろへ下がり、すぐ元に戻る。下がっている間は刃先に残光 */
+      const kick = g.userData.kick || 0;
+      g.userData.swing.position.z = kick;
+      if (kick > RECOIL_BACK*.5){
         const tipPos = g.userData.tip.getWorldPosition(new THREE.Vector3());
         spawnSparks(tipPos, themeColor, 4, 2.2, .05, .3);
       }
+      g.userData.kick = kick * Math.exp(-dt*16);
     });
-
-    if (strikeAnim.type){
-      strikeAnim.t += dt / PUNCH_DUR;
-      if (strikeAnim.t >= 1) strikeAnim.type = null;
-    }
   }
 
   muzzleLight.intensity *= .72;
@@ -2702,6 +2762,5 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight, false);
   if (composer) composer.setSize(innerWidth, innerHeight);
   sizeSpeedLines();
-  invalidateSwingHigh();
   KRC.panel3D.resize();
 });
