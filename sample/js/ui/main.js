@@ -715,7 +715,11 @@ function closeGameDetail(){
 function viewFromHash(){
   const h = (location.hash || '').slice(1);
   if (!h || h === 'home') return 'home';
-  return (THEMES[h] && !THEMES[h].externalUrl) ? h : null;
+  /* URLは外から好きな文字を入れられるので、THEMES に「自分で書いた名前」が
+     あるときだけ受け付ける。THEMES[h] だけで調べると、#constructor や
+     #__proto__ のようにどのオブジェクトにも最初からある名前まで通ってしまい、
+     goTo の途中でエラーになって以後の画面切り替えが止まっていた。 */
+  return (Object.hasOwn(THEMES, h) && !THEMES[h].externalUrl) ? h : null;
 }
 function viewUrl(key){
   return location.pathname + location.search + (key === 'home' ? '' : '#' + key);
