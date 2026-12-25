@@ -163,7 +163,8 @@ body.cockpit .hero-scroll-hint{display:none}
    「いまどのメッセージの番か」を伝えるためだけに存在する。
    =========================================================== */
 .b-chat-intro{position:relative;z-index:2}
-.b-chat-track{position:relative;--chat-slot-h:60vh}
+/* 吹き出し1個あたりのスクロール量。以前は60vh（8個で約5画面分）で長く感じたので縮めた */
+.b-chat-track{position:relative;--chat-slot-h:35vh}
 /* top:0だと固定ヘッダー（.site-header、z-indexが上）の裏に上端が隠れ、
    反転後は「新着が上端に出る」ため隠れて見える不具合になっていた。
    ヘッダーぶんだけ下げて、その高さも差し引く。 */
@@ -191,6 +192,8 @@ body.cockpit .hero-scroll-hint{display:none}
   background:var(--panel);border:1px solid var(--line);
   font-family:var(--font-body);font-size:clamp(1rem,2.6vw,1.25rem);
   line-height:1.6;color:var(--ink);
+  /* 日本語を文節の切れ目で折り返す（「ロボッ／ト」のような途中改行を防ぐ。未対応のブラウザは今まで通り） */
+  word-break:auto-phrase;
   box-shadow:0 12px 32px rgba(0,0,0,.35);
   opacity:0;transform:translateY(0);
   will-change:opacity,transform;
@@ -198,14 +201,21 @@ body.cockpit .hero-scroll-hint{display:none}
 .b-chat-msg.on{opacity:1}
 .b-chat-msg[data-chat-side="l"]{left:2.7rem;border-top-left-radius:.3rem}
 .b-chat-msg[data-chat-side="r"]{left:auto;right:2.7rem;border-top-right-radius:.3rem;text-align:right}
+/* 来場者アイコン。以前は端末の絵文字（🙂😄）で、サイトのHUDの雰囲気から浮くうえ
+   端末ごとに絵柄が変わっていた。今はSVGで描いた2人（ヘッドホン＝シアン／
+   キャップ＝オレンジ）を、計器っぽい光る丸枠に入れている。 */
+.b-chat-msg{--who:#22d3ee}
+.b-chat-msg[data-chat-side="r"]{--who:#fb923c}
 .b-chat-msg::before{
   content:"";position:absolute;top:0;width:2.1rem;height:2.1rem;border-radius:50%;
-  background:var(--panel);border:1px solid var(--theme-line);
-  display:flex;align-items:center;justify-content:center;
-  font-size:1.15rem;line-height:1;
+  background:center/72% no-repeat, var(--panel);
+  border:1.5px solid var(--who);
+  box-shadow:0 0 10px color-mix(in srgb, var(--who) 45%, transparent), inset 0 0 6px color-mix(in srgb, var(--who) 25%, transparent);
 }
-.b-chat-msg[data-chat-side="l"]::before{content:"🙂";left:-2.7rem}
-.b-chat-msg[data-chat-side="r"]::before{content:"😄";right:-2.7rem}
+.b-chat-msg[data-chat-side="l"]::before{left:-2.7rem;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox%3D'0%200%2024%2024'%20fill%3D'none'%20stroke%3D'%2322d3ee'%20stroke-width%3D'1.6'%20stroke-linecap%3D'round'%20stroke-linejoin%3D'round'%3E%3Ccircle%20cx%3D'12'%20cy%3D'10.5'%20r%3D'3.8'%2F%3E%3Cpath%20d%3D'M5%2021a7%207%200%200%201%2014%200'%2F%3E%3Cpath%20d%3D'M6.8%2011a5.2%205.2%200%200%201%2010.4%200'%2F%3E%3Crect%20x%3D'5.4'%20y%3D'9.6'%20width%3D'2.2'%20height%3D'3.8'%20rx%3D'1.1'%20fill%3D'%2322d3ee'%2F%3E%3Crect%20x%3D'16.4'%20y%3D'9.6'%20width%3D'2.2'%20height%3D'3.8'%20rx%3D'1.1'%20fill%3D'%2322d3ee'%2F%3E%3C%2Fsvg%3E")}
+.b-chat-msg[data-chat-side="r"]::before{right:-2.7rem;background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox%3D'0%200%2024%2024'%20fill%3D'none'%20stroke%3D'%23fb923c'%20stroke-width%3D'1.6'%20stroke-linecap%3D'round'%20stroke-linejoin%3D'round'%3E%3Ccircle%20cx%3D'12'%20cy%3D'11'%20r%3D'3.8'%2F%3E%3Cpath%20d%3D'M5%2021a7%207%200%200%201%2014%200'%2F%3E%3Cpath%20d%3D'M8%209.2a4%204%200%200%201%208%200z'%20fill%3D'%23fb923c'%2F%3E%3Cpath%20d%3D'M15.6%209.2h3.6'%2F%3E%3C%2Fsvg%3E")}
+/* 吹き出しの縁も話している人の色に寄せて、どっちの発言か分かりやすくする */
+.b-chat-msg{border-color:color-mix(in srgb, var(--who) 35%, var(--line))}
 /* 吹き出しの尻尾も上下反転（上端に付け、上向きに開く） */
 .b-chat-msg[data-chat-side="l"]::after{
   content:"";position:absolute;left:1.1rem;top:-.5rem;
@@ -236,7 +246,7 @@ body.cockpit .hero-scroll-hint{display:none}
 .b-chat-intro--static .b-chat-msg[data-chat-side="l"]{align-self:flex-start}
 .b-chat-intro--static .b-chat-slot{display:none}
 @media (max-width:700px){
-  .b-chat-track{--chat-slot-h:55vh}
+  .b-chat-track{--chat-slot-h:32vh}
   .b-chat-bubbles{height:76vh}
   .b-chat-msg{font-size:1rem;max-width:76%}
   .b-chat-msg[data-chat-side="l"]{left:2.3rem}
