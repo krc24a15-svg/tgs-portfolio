@@ -1296,68 +1296,55 @@ function spawnRays(pos, color, n, len, life){
 }
 const beamGeo = new THREE.CylinderGeometry(1,1,1,8,1,true);
 beamGeo.translate(0,.5,0);
-/* トレイル用：付け根(先端側)は太く、末端は0へ先細りする「彗星の尾」形状。
-   幅が一定の線ではなく、飛んでいる方向がひと目でわかる光の尾を引かせる。 */
-const laserTrailGeo = new THREE.CylinderGeometry(1,0,1,8,1,true);
-laserTrailGeo.translate(0,.5,0);
-
 /* =========================================================
-   レーザー飛翔体
+   ビーム（ポートフォリオ化で作り直し）
    ---------------------------------------------------------
-   マズル（アーム先端）から発射され、実際に空間を飛んで着弾する
-   独立した飛翔体として管理する（毎フレーム引き直す線描画ではない）。
-   ミサイルのように「細く・尾を引きながら・見えるスピードで」飛ばす。
+   以前は細い光の弾が見える速さで飛んでいく「弾」だったが、ビームらしく
+   見えなかった。今は撃った瞬間に、刃先から狙った点まで太い光の線が
+   一気につながり、すっと細くなりながら消える。
+   ・芯（白に近い細い線）と、外側の光（テーマ色の太い線）の2重にする
+   ・当たったときの閃光と火花は撃った瞬間に出す（弾が飛ぶ待ち時間が無い）
    ========================================================= */
 const LASER = {
-  speed: 60,          // 飛翔速度（m/s相当）：着弾まで数フレームかけて見えるよう抑えめに
-  headLen: 0.4,        // 先端（弾体）の長さ：細い光線の先端
-  trailLen: 3.6,        // 末尾（トレイル）の長さ：長めに引いて飛翔感を出す
-  thickness: 0.034,     // 太さ（左右同時発射でビームを主役にするため、少し太くした）
-  maxLife: 1.4,          // タイムアウト（秒）：目標に届かなくても消す
-  missDist: 6,            // 外れた場合に飛ばす距離
+  core: 0.05,          // 芯の太さ
+  glow: 0.2,           // 外側の光の太さ
+  life: 0.3,           // 出てから消えるまでの秒数
+  missDist: 40,        // 何も無い所を撃ったときに伸ばす長さ
 };
 const activeLasers = [];
 const _laserV = new THREE.Vector3();
+const _up3 = new THREE.Vector3(0,1,0);
 
-/* 発射：muzzlePos→targetPos の単位ベクトルを求め、頭部＋トレイルのメッシュを生成して
-   activeLasers で管理する。targetPos は常にカーソルが狙っている3D座標（命中点、
-   または外れた場合はカーソル方向へ飛ばした先の点）で、impact=false は外れ弾
-   （着弾エフェクトなしでそのまま飛び去る）を表す。 */
+/* 発射：muzzlePos→targetPos にビームを張る。impact=false は外れ（着弾の光は出さず、
+   狙った方向へ長く伸ばす）。呼び出し方は以前の弾のときと同じ。 */
 function shootLaser(muzzlePos, targetPos, color, impact, sparkOpts = {}){
   const dir = _laserV.subVectors(targetPos, muzzlePos);
-  const dist = dir.length();
-  const hasDir = dist > 1e-4;
-  const finalDir = hasDir ? dir.clone().normalize() : new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);
-  const finalTarget = targetPos.clone();
-  const totalDist = hasDir ? dist : LASER.missDist;
+  let dist = dir.length();
+  const finalDir = dist > 1e-4 ? dir.clone().normalize() : new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);
+  if (!impact) dist = Math.max(dist, LASER.missDist);   // 外れはそのまま遠くへ抜けていく
 
-  spawnGlowSprite(muzzlePos, color, .5, .12);   // マズルフラッシュ
+  spawnGlowSprite(muzzlePos, color, .7, .14);   // 刃先の閃光
 
-  const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0), finalDir);
+  const quat = new THREE.Quaternion().setFromUnitVectors(_up3, finalDir);
+  const mk = (w, c, op) => {
+    const m = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({
+      color:c, transparent:true, opacity:op, depthWrite:false, blending:THREE.AdditiveBlending, fog:false,
+    }));
+    m.position.copy(muzzlePos);
+    m.quaternion.copy(quat);
+    m.scale.set(w, dist, w);
+    scene.add(m);
+    return m;
+  };
+  const glow = mk(LASER.glow, color, .9);
+  const core = mk(LASER.core, new THREE.Color(color).lerp(new THREE.Color(0xffffff), .85), 1);
+  activeLasers.push({glow, core, life: LASER.life});
 
-  const head = new THREE.Mesh(beamGeo, new THREE.MeshBasicMaterial({color, transparent:true, opacity:1, depthWrite:false, blending:THREE.AdditiveBlending}));
-  head.scale.set(LASER.thickness, LASER.headLen, LASER.thickness);
-  head.quaternion.copy(quat);
-  scene.add(head);
-
-  /* 付け根＝先端と同じ太さ、末端＝0（先細り）の彗星の尾 */
-  const trail = new THREE.Mesh(laserTrailGeo, new THREE.MeshBasicMaterial({color, transparent:true, opacity:.65, depthWrite:false, blending:THREE.AdditiveBlending}));
-  trail.scale.set(LASER.thickness, 0.001, LASER.thickness);
-  trail.quaternion.copy(quat);
-  scene.add(trail);
-
-  activeLasers.push({
-    head, trail, dir: finalDir,
-    origin: muzzlePos.clone(), pos: muzzlePos.clone(), target: finalTarget,
-    color: new THREE.Color(color),
-    speed: LASER.speed,
-    distanceToTarget: totalDist,
-    life: LASER.maxLife,
-    impact: !!impact,
-    sparkColor: new THREE.Color(sparkOpts.color !== undefined ? sparkOpts.color : color),
-    sparkN: sparkOpts.n ?? 26,
-    sparkSpread: sparkOpts.spread ?? 5,
-  });
+  if (impact){
+    const c = new THREE.Color(color);
+    createHitEffect(targetPos.clone(), c, new THREE.Color(sparkOpts.color !== undefined ? sparkOpts.color : color),
+      sparkOpts.n ?? 26, sparkOpts.spread ?? 5);
+  }
 }
 
 /* 着弾エフェクト：命中点の閃光・火花・光条をまとめて出す */
@@ -1370,32 +1357,24 @@ function createHitEffect(pos, color, sparkColor, sparkN, sparkSpread){
   spawnRays(pos, color, 6, 2.4, .3);
 }
 
-/* 毎フレーム：飛翔中のレーザーを進行方向へ前進させ、先端・トレイルの位置を更新する。
-   目標到達／タイムアウトで着弾処理をしてメッシュを破棄する（逆順ループで安全にsplice）。 */
+/* 毎フレーム：ビームを細くしながら薄くして、寿命が来たら片付ける */
 function updateLasers(dt){
   for (let i = activeLasers.length - 1; i >= 0; i--){
     const l = activeLasers[i];
-    const moveDist = l.speed * dt;
-    l.pos.addScaledVector(l.dir, moveDist);
-    l.distanceToTarget -= moveDist;
     l.life -= dt;
-
-    const traveled = l.origin.distanceTo(l.pos);
-    const trailLen = Math.min(LASER.trailLen, Math.max(0, traveled - LASER.headLen));
-    l.head.position.copy(l.pos).addScaledVector(l.dir, -LASER.headLen);
-    l.trail.position.copy(l.pos).addScaledVector(l.dir, -(LASER.headLen + trailLen));
-    l.trail.scale.y = Math.max(0.001, trailLen);
-    l.trail.visible = trailLen > 0.001;
-
-    if (l.distanceToTarget <= 0 || l.life <= 0){
-      if (l.impact && l.distanceToTarget <= 0){
-        createHitEffect(l.target, l.color, l.sparkColor, l.sparkN, l.sparkSpread);
-      }
-      scene.remove(l.head, l.trail);
-      l.head.material.dispose();
-      l.trail.material.dispose();
+    if (l.life <= 0){
+      scene.remove(l.glow, l.core);
+      l.glow.material.dispose();
+      l.core.material.dispose();
       activeLasers.splice(i, 1);
+      continue;
     }
+    const k = l.life / LASER.life;              // 1 → 0
+    const w = .25 + .75*k;                      // 太さは最後に4分の1まで細る
+    l.glow.scale.x = l.glow.scale.z = LASER.glow * w * (1 + .15*Math.sin(l.life*90));   // 少しゆらめく
+    l.core.scale.x = l.core.scale.z = LASER.core * w;
+    l.glow.material.opacity = .9 * k;
+    l.core.material.opacity = Math.min(1, k*1.6);
   }
 }
 

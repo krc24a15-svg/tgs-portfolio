@@ -1485,20 +1485,48 @@ function beep(ctx,t,freq,dur,vol,type='square'){
   g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.001,t+dur);
   o.connect(g).connect(ctx.destination); o.start(t); o.stop(t+dur+.02);
 }
+/* 音の高さを f0 → f1 へ一気に変える音（ビームの「ビュン」、爆発の「ドン」など） */
+function sweep(ctx, t, type, f0, f1, dur, vol, lp){
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t+dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t+dur);
+  let node = o;
+  if (lp){
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass';
+    f.frequency.setValueAtTime(lp[0], t); f.frequency.exponentialRampToValueAtTime(lp[1], t+dur);
+    node = o.connect(f);
+  }
+  node.connect(g).connect(ctx.destination); o.start(t); o.stop(t+dur+.02);
+}
+/* 雑音を短く鳴らす（type と周波数で「パキッ」「ドン」などの質感を変える） */
+function noiseHit(ctx, t, dur, vol, type, f0, f1){
+  const src = ctx.createBufferSource(); src.buffer = noiseBuf(ctx, dur);
+  const f = ctx.createBiquadFilter(); f.type = type;
+  f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1 || f0, t+dur);
+  const g = ctx.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t+dur);
+  src.connect(f).connect(g).connect(ctx.destination); src.start(t); src.stop(t+dur+.02);
+}
 function sfx(kind){
   let ctx; try{ ctx = audio(); }catch{ return; }
   if (ctx.state === 'suspended') ctx.resume();
   const t = ctx.currentTime;
   switch(kind){
-    case 'shot': {
-      const src = ctx.createBufferSource(); src.buffer = noiseBuf(ctx,.22);
-      const f = ctx.createBiquadFilter(); f.type='lowpass';
-      f.frequency.setValueAtTime(3200,t); f.frequency.exponentialRampToValueAtTime(240,t+.2);
-      const g = ctx.createGain(); g.gain.setValueAtTime(.3,t); g.gain.exponentialRampToValueAtTime(.001,t+.22);
-      src.connect(f).connect(g).connect(ctx.destination); src.start(t); src.stop(t+.24);
-      beep(ctx,t,150,.12,.2); break;
-    }
-    case 'hit':   beep(ctx,t,980,.1,.14,'triangle'); break;
+    /* ビームの発射音（ポートフォリオ化で作り直し）。以前は雑音をこもらせた
+       「ボフッ」だけだったので、高い音から一気に下がる「ビュン」を主役にして、
+       左右2門ぶんの厚み（少しずらした2本目）と、腹に来る低音を重ねた。 */
+    case 'shot':
+      sweep(ctx, t, 'sawtooth', 2600, 160, .2, .16, [6000, 700]);
+      sweep(ctx, t+.012, 'square', 1900, 120, .18, .06, [4000, 500]);
+      sweep(ctx, t, 'sine', 140, 42, .16, .38);
+      noiseHit(ctx, t, .05, .14, 'highpass', 3000);
+      break;
+    /* 敵を撃ち落とした音：短い爆発（「ドン」と、崩れる雑音） */
+    case 'hit':
+      noiseHit(ctx, t, .42, .32, 'lowpass', 2200, 140);
+      sweep(ctx, t, 'sine', 95, 32, .32, .34);
+      sweep(ctx, t, 'triangle', 1300, 500, .09, .06);
+      break;
     case 'poke':  beep(ctx,t,420,.09,.10,'triangle'); beep(ctx,t+.06,640,.1,.08,'triangle'); break;
     case 'lock':  beep(ctx,t,1400,.07,.12); beep(ctx,t+.08,2100,.09,.12); break;
     case 'scan':  beep(ctx,t,620,.05,.05); break;
