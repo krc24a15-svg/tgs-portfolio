@@ -94,9 +94,11 @@ const KRC = window.KRC = {
   overPanel:false,
   reduce, low:lowPower,
   themes:THEMES, order:ORDER, gateOrder:GATE_ORDER,
+  /* コックピットに浮かべる作品カードの元（3D側が搭乗後に呼ぶ） */
+  works:() => (D.GAMES || []),
   modelUrl:'../assets/glb/testmodel.glb',
   /* 3D側が登録 */ board:null, eject:null, fire:null, setTheme:null, poke:null, getRadar:null, panel3D:null, kick:null,
-  /* UI側が登録 */ onAimHover:null, onHit:null, onGateSelect:null, onPanelReady:null,
+  /* UI側が登録 */ onAimHover:null, onHit:null, onGateSelect:null, onWorkSelect:null, onPanelReady:null,
                    onRobotHover:null, on3DFail:null, onOpeningEnd:null,
 };
 
@@ -1304,6 +1306,25 @@ KRC.onGateSelect = key => {
   const t = THEMES[key];
   setThemeVars(t.color);
   setTimeout(()=>openPanel(key), 160);
+};
+
+/* 作品カードを撃ち割った → コックピットの中にその作品の詳細ページを開く。
+   一覧（games）のページを開いてから詳細に差し替えるので、詳細の
+   「作品一覧へ戻る」でそのまま一覧に戻れる。URLも #game/NNN にそろえる。 */
+KRC.onWorkSelect = id => {
+  if (!(D.GAMES || []).some(g => g.id === id)) return;
+  sfx('gate');
+  score += 100; scoreEl.textContent = score;
+  if (KRC.setPanelGate) KRC.setPanelGate(null);   // 別の板のページを開いていたら、その板を戻す
+  setThemeVars(THEMES.games.color);
+  setTimeout(() => {
+    if (KRC.mode !== 'cockpit') return;          // 待っている間に降りていたら開かない
+    detailGameId = null;
+    openPanel('games');
+    const h = 'game/' + id;
+    if (location.hash.slice(1) === h) openGameDetail(id);
+    else location.hash = h;
+  }, 700);   // 割れて破片が飛び散るのを見せてから開く
 };
 
 addEventListener('pointerdown', e => {

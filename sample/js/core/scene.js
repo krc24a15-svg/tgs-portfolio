@@ -925,6 +925,219 @@ function updateDrones(dt, t){
 }
 
 /* =========================================================
+   作品カード（ポートフォリオ化で追加）
+   =========================================================
+   敵の群れに混ざって、学生の作品のカード（サムネイル＋タイトル）が
+   ときどき奥から浮かんで近づいてくる。撃つとカードがその絵のまま
+   破片に割れ、コックピットの中にその作品の詳細ページが開く。
+   ・作品の一覧は UI 側（KRC.works）から受け取る。サムネイルのある作品だけ使う
+   ・同時に出すのは PC で2枚、スマホで1枚（描画負荷と、画面の狭さのため）
+   ・ページを読んでいる間は新しいカードを出さない
+   --------------------------------------------------------- */
+const CARD_W = 2.6, CARD_H = 2.27;          // 板（ゲート）より少し大きめ（遠くでも絵が分かるように）
+const CARD = {
+  count: LOW ? 1 : 2,
+  nearDist: 5.5,                            // ここまで近づいたら消えて出直す（画面を塞がないように）
+  farMin: 11, farMax: 14,
+  speedMin: 1.0, speedMax: 1.4,             // 敵よりゆっくり（狙いやすく、読めるように）
+  firstWait: 2.2,                           // 搭乗してから1枚目が出るまで
+  waitMin: 2.5, waitMax: 5,                 // 消えてから次が出るまで
+};
+const cardGeo = new THREE.PlaneGeometry(CARD_W, CARD_H);
+const cardTex = new Map();                  // 作品id → テクスチャ（一度作ったら使い回す）
+function workList(){
+  const all = (typeof KRC.works === 'function' ? KRC.works() : []) || [];
+  return all.filter(g => g && g.id && g.thumb);
+}
+/* カードの絵を canvas に描く。サムネイルは読み込みが終わってから描き足す */
+function cardTexture(g){
+  if (cardTex.has(g.id)) return cardTex.get(g.id);
+  const color = (KRC.themes.games && KRC.themes.games.color) || '#16a34a';
+  const cv = document.createElement('canvas');
+  cv.width = 512; cv.height = 448;
+  const c = cv.getContext('2d');
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const IMG = {x:22, y:22, w:468, h:270};
+  const draw = img => {
+    c.clearRect(0,0,cv.width,cv.height);
+    c.fillStyle = 'rgba(6,10,18,.9)';
+    c.fillRect(0,0,cv.width,cv.height);
+    if (img){
+      /* object-fit: cover と同じ切り抜き方 */
+      const s = Math.max(IMG.w/img.width, IMG.h/img.height);
+      const sw = IMG.w/s, sh = IMG.h/s;
+      c.drawImage(img, (img.width-sw)/2, (img.height-sh)/2, sw, sh, IMG.x, IMG.y, IMG.w, IMG.h);
+    } else {
+      c.fillStyle = 'rgba(255,255,255,.06)';
+      c.fillRect(IMG.x, IMG.y, IMG.w, IMG.h);
+    }
+    c.strokeStyle = color; c.lineWidth = 8;
+    c.strokeRect(6,6,cv.width-12,cv.height-12);
+    c.fillStyle = color;
+    [[6,6],[cv.width-72,6],[6,cv.height-16],[cv.width-72,cv.height-16]].forEach(([x,y])=>c.fillRect(x,y,66,10));
+    c.textAlign = 'left';
+    c.fillStyle = '#fff';
+    c.font = '700 40px Oswald, "Noto Sans JP", sans-serif';
+    let title = String(g.title || '');
+    while (title.length > 1 && c.measureText(title).width > cv.width - 48) title = title.slice(0, -1);
+    if (title !== String(g.title || '')) title = title.slice(0, -1) + '…';
+    c.fillText(title, 24, 348);
+    c.fillStyle = 'rgba(255,255,255,.7)';
+    c.font = '400 24px "Noto Sans JP", sans-serif';
+    c.fillText([g.team, (g.genres || [])[0]].filter(Boolean).join('  /  '), 24, 386);
+    c.fillStyle = color;
+    c.font = '700 22px Oswald, sans-serif';
+    c.textAlign = 'right';
+    c.fillText('SHOOT TO OPEN ▶', cv.width - 24, 424);
+    tex.needsUpdate = true;
+  };
+  draw(null);
+  const img = new Image();
+  img.onload = () => draw(img);
+  img.src = g.thumb;
+  cardTex.set(g.id, tex);
+  return tex;
+}
+const cards = [];
+for (let i=0; i<CARD.count; i++){
+  const mat = new THREE.MeshBasicMaterial({transparent:true, side:THREE.DoubleSide, fog:false, toneMapped:false});
+  const m = new THREE.Mesh(cardGeo, mat);
+  m.userData = {work:true, id:null, title:'', alive:false, wait:-1, vel:new THREE.Vector3(), phase:Math.random()*6};
+  m.visible = false;
+  scene.add(m);
+  cards.push(m);
+}
+/* 出す作品を選ぶ。全作品を一巡するまで同じ作品は出さない（シャッフルした順に出す） */
+let workQueue = [];
+function nextWork(){
+  const list = workList();
+  if (!list.length) return null;
+  const showing = new Set(cards.filter(c => c.userData.alive).map(c => c.userData.id));
+  for (let tries = 0; tries < 2; tries++){
+    if (!workQueue.length){
+      workQueue = list.slice();
+      for (let i = workQueue.length-1; i > 0; i--){
+        const j = Math.floor(Math.random()*(i+1));
+        [workQueue[i], workQueue[j]] = [workQueue[j], workQueue[i]];
+      }
+    }
+    while (workQueue.length){
+      const g = workQueue.shift();
+      if (!showing.has(g.id)) return g;
+    }
+  }
+  return null;
+}
+function spawnCard(m){
+  const g = nextWork();
+  if (!g){ m.userData.wait = CARD.waitMax; return; }
+  camera.getWorldPosition(_camPos);
+  camera.getWorldDirection(_fwd);
+  _right.crossVectors(_fwd, camera.up).normalize();
+  _up.crossVectors(_right, _fwd).normalize();
+  const dist = CARD.farMin + Math.random()*(CARD.farMax - CARD.farMin);
+  const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov/2)) * dist;
+  const halfW = halfH * camera.aspect;
+  /* 2枚目は反対側に出して、重ならないようにする */
+  const other = cards.find(c => c !== m && c.userData.alive);
+  let side = Math.random() < .5 ? -1 : 1;
+  if (other){
+    const toOther = other.position.clone().sub(_camPos);
+    side = toOther.dot(_right) > 0 ? -1 : 1;
+  }
+  const x = side * (.2 + Math.random()*.4) * halfW, y = (Math.random()*2-1) * halfH * .3;
+  m.position.copy(_camPos).addScaledVector(_fwd, dist).addScaledVector(_right, x).addScaledVector(_up, y);
+  /* 向かう先：カメラの少し先の、出た側に寄った所（真ん中を塞がないように） */
+  const goal = _camPos.clone().addScaledVector(_fwd, CARD.nearDist*.6).addScaledVector(_right, x*.25).addScaledVector(_up, y*.25);
+  const speed = CARD.speedMin + Math.random()*(CARD.speedMax - CARD.speedMin);
+  m.userData.vel.subVectors(goal, m.position).normalize().multiplyScalar(speed);
+  m.material.map = cardTexture(g);
+  m.material.opacity = 0;                   // ふわっと現れる
+  m.material.needsUpdate = true;
+  Object.assign(m.userData, {id:g.id, title:g.title || '', alive:true, wait:-1});
+  m.visible = mode === 'cockpit';
+}
+function stopCards(){
+  cards.forEach((m, i) => {
+    m.userData.alive = false; m.visible = false;
+    m.userData.wait = CARD.firstWait + i*3.2;
+  });
+}
+function updateCards(dt, t){
+  camera.getWorldPosition(_camPos);
+  cards.forEach(m => {
+    const u = m.userData;
+    if (!u.alive){
+      if (u.wait < 0 || panelOn) return;    // ページを読んでいる間は出さない
+      if ((u.wait -= dt) <= 0) spawnCard(m);
+      return;
+    }
+    m.position.addScaledVector(u.vel, dt);
+    m.position.y += Math.sin(t*1.4 + u.phase) * .25 * dt;
+    m.lookAt(_camPos);
+    m.rotateZ(Math.sin(t*.9 + u.phase) * .06);
+    const hover = aimHover === m;
+    m.scale.setScalar(hover ? 1.12 : 1);
+    m.material.opacity = Math.min(1, m.material.opacity + dt*2.5);
+    if (m.position.distanceTo(_camPos) < CARD.nearDist){
+      u.alive = false; m.visible = false;
+      u.wait = CARD.waitMin + Math.random()*(CARD.waitMax - CARD.waitMin);
+    }
+  });
+}
+/* カードを、その絵のまま格子状の破片に割って飛び散らせる */
+const shards = [];
+const SHARD_COLS = 4, SHARD_ROWS = 3, SHARD_LIFE = 1.1;
+function shatterCard(m){
+  m.updateMatrixWorld(true);
+  const mat = m.material.clone();
+  mat.opacity = 1;
+  const pw = CARD_W/SHARD_COLS, ph = CARD_H/SHARD_ROWS;
+  const center = m.getWorldPosition(new THREE.Vector3());
+  const toCam = _camPos.clone().sub(center).normalize();
+  for (let ix=0; ix<SHARD_COLS; ix++) for (let iy=0; iy<SHARD_ROWS; iy++){
+    const geo = new THREE.PlaneGeometry(pw, ph);
+    /* 元の絵のうち、この破片の部分だけを貼る */
+    const uv = geo.attributes.uv;
+    for (let k=0; k<uv.count; k++){
+      uv.setXY(k, (ix + uv.getX(k))/SHARD_COLS, (iy + uv.getY(k))/SHARD_ROWS);
+    }
+    const s = new THREE.Mesh(geo, mat);
+    const local = new THREE.Vector3(-CARD_W/2 + pw*(ix+.5), -CARD_H/2 + ph*(iy+.5), 0);
+    s.position.copy(local.clone().applyMatrix4(m.matrixWorld));
+    s.quaternion.copy(m.quaternion);
+    const out = s.position.clone().sub(center).normalize();
+    s.userData = {
+      vel: out.multiplyScalar(2.2 + Math.random()*2.2).addScaledVector(toCam, 1 + Math.random()*1.5),
+      spin: new THREE.Vector3((Math.random()-.5)*8, (Math.random()-.5)*8, (Math.random()-.5)*8),
+      life: SHARD_LIFE,
+    };
+    scene.add(s);
+    shards.push(s);
+  }
+}
+function updateShards(dt){
+  for (let i = shards.length-1; i >= 0; i--){
+    const s = shards[i], u = s.userData;
+    u.life -= dt;
+    if (u.life <= 0){
+      scene.remove(s);
+      s.geometry.dispose();
+      /* マテリアルは同じカードの破片どうしで共有しているので、最後の1枚で捨てる
+         （絵のテクスチャは使い回すので捨てない） */
+      if (!shards.some((o, j) => j !== i && o.material === s.material)) s.material.dispose();
+      shards.splice(i, 1);
+      continue;
+    }
+    u.vel.y -= 5*dt;
+    s.position.addScaledVector(u.vel, dt);
+    s.rotation.x += u.spin.x*dt; s.rotation.y += u.spin.y*dt; s.rotation.z += u.spin.z*dt;
+    s.material.opacity = Math.min(1, u.life/SHARD_LIFE*1.4);
+  }
+}
+
+/* =========================================================
    自機の腕（カメラに追従する一人称ウェポン）
    ========================================================= */
 const arms = new THREE.Group();
@@ -1215,6 +1428,11 @@ function toScreen(v){
   return {x:(_sv.x*.5+.5)*innerWidth, y:(-_sv.y*.5+.5)*innerHeight};
 }
 
+/* 撃てる板（メニューゲートと作品カード）のうち、今出ているもの */
+function shootables(){
+  return gates.filter(g => g.userData.alive).concat(cards.filter(c => c.userData.alive && c.visible));
+}
+
 KRC.fire = (px, py) => {
   ndc.x = (px/innerWidth)*2 - 1;
   ndc.y = -(py/innerHeight)*2 + 1;
@@ -1223,10 +1441,10 @@ KRC.fire = (px, py) => {
   recoil.x += (Math.random()-.5)*.005;
   recoil.y += .008;
 
-  /* まず「どこに撃つか」を決める（ドローン → ゲート → 何も無い所の順） */
+  /* まず「どこに撃つか」を決める（ドローン → 作品カード・ゲート → 何も無い所の順） */
   const drone = droneAt(px, py);
   raycaster.setFromCamera(ndc, camera);
-  const hit = drone ? null : raycaster.intersectObjects(gates.filter(g => g.userData.alive), false)[0];
+  const hit = drone ? null : raycaster.intersectObjects(shootables(), false)[0];
   const target = drone ? drone.position.clone()
                : hit   ? hit.point.clone()
                : aimPoint(px, py, new THREE.Vector3());
@@ -1259,6 +1477,15 @@ KRC.fire = (px, py) => {
   }
 
   const u = hit.object.userData;
+  if (u.work){
+    /* 作品カード：絵のまま割れて、その作品の詳細ページが開く */
+    shatterCard(hit.object);
+    u.alive = false; hit.object.visible = false;
+    u.wait = CARD.waitMin + Math.random()*(CARD.waitMax - CARD.waitMin);
+    fireBoth(target, true, {n:36, spread:7});
+    KRC.onWorkSelect && KRC.onWorkSelect(u.id);
+    return {kind:'work', id:u.id};
+  }
   u.alive = false; hit.object.visible = false;
   fireBoth(target, true, {n:40, spread:7});
   /* 撃ち抜いたゲートはページを閉じるまで伏せておき、閉じたら元の位置へ戻る */
@@ -1285,14 +1512,15 @@ function updateAimHover(){
   ndc.x = (KRC.aim.x/innerWidth)*2 - 1;
   ndc.y = -(KRC.aim.y/innerHeight)*2 + 1;
   raycaster.setFromCamera(ndc, camera);
-  const gateHit = raycaster.intersectObjects(gates.filter(g => g.userData.alive), false)[0];
+  const gateHit = raycaster.intersectObjects(shootables(), false)[0];
   const obj = gateHit ? gateHit.object : droneAt(KRC.aim.x, KRC.aim.y);
 
   if (obj === aimHover) return;
   aimHover = obj;
   if (!obj){ KRC.onAimHover(false); return; }
   /* ホバーは照準拡大・対象の浮き上がりだけ。遷移／撃墜はクリックで行う */
-  KRC.onAimHover(true, obj.userData.gate ? KRC.themes[obj.userData.key].label : 'DRONE');
+  const u = obj.userData;
+  KRC.onAimHover(true, u.gate ? KRC.themes[u.key].label : u.work ? 'OPEN' : 'DRONE');
 }
 
 /* =========================================================
@@ -1345,6 +1573,7 @@ function enterCockpit(){
   /* 乗り込んで視界が落ち着いてから、最初の群れを出す */
   stopWaves();
   WAVE.timer = 0.8;
+  stopCards();                       // 作品カードは少し遅れて出す
 }
 function leaveCockpit(){
   mode = 'browse';
@@ -1358,6 +1587,7 @@ function leaveCockpit(){
   grid.visible = true;
   setGatesVisible(false);
   stopWaves();
+  stopCards(); cards.forEach(c => c.userData.wait = -1);
   fogBase = FOG_BROWSE;
   /* オープニング明けと同じく、フェードなしで即Idleの1コマ目に固定する。
      browse中はmixerの更新自体を止めるので、フェードを指定してもここでしか
@@ -2494,6 +2724,7 @@ function leaveCockpitVisuals(){
   arms.visible = false;
   setGatesVisible(false);
   stopWaves();
+  stopCards(); cards.forEach(c => c.userData.wait = -1);
 }
 
 /* =========================================================
@@ -2612,6 +2843,11 @@ KRC.getDroneTargets = () => drones
   .map(d => { _dv.copy(d.position).project(camera); return _dv.z > 1 ? null : toScreen(d.position); })
   .filter(Boolean);
 
+KRC.getWorkTargets = () => cards
+  .filter(c => c.userData.alive && c.visible)
+  .map(c => { _dv.copy(c.position).project(camera); return _dv.z > 1 ? null : Object.assign(toScreen(c.position), {id:c.userData.id}); })
+  .filter(Boolean);
+
 KRC.setTheme = (r,g,b) => {
   themeColor.setRGB(r/255, g/255, b/255);
   themeLight.color.copy(themeColor);
@@ -2669,8 +2905,9 @@ function animate(){
       g.lookAt(camera.position);
       g.scale.setScalar(1 + (hover ? .16 : 0));
     });
-    if (mode === 'cockpit') updateDrones(dt, t);
+    if (mode === 'cockpit'){ updateDrones(dt, t); updateCards(dt, t); }
   }
+  if (shards.length) updateShards(dt);
 
   updateAimHover();
   updateCamera(dt);
