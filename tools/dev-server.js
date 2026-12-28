@@ -62,7 +62,8 @@ http.createServer((req, res) => {
   fs.readFile(filePath, (err, data) => {
     if (err) { sendError(res, 404, 'not found'); return; }
     const ext = path.extname(filePath).toLowerCase();
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff' });
+    /* 開発用なので、ブラウザに古いファイルを使い回させない（直したのに前の画面が出るのを防ぐ） */
+    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
     res.end(data);
   });
 }).listen(PORT, HOST, () => {

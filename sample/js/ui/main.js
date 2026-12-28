@@ -94,9 +94,11 @@ const KRC = window.KRC = {
   overPanel:false,
   reduce, low:lowPower,
   themes:THEMES, order:ORDER, gateOrder:GATE_ORDER,
+  /* コックピットに浮かべる作品カードの元（3D側が搭乗後に呼ぶ） */
+  works:() => (D.GAMES || []),
   modelUrl:'../assets/glb/testmodel.glb',
   /* 3D側が登録 */ board:null, eject:null, fire:null, setTheme:null, poke:null, getRadar:null, panel3D:null, kick:null,
-  /* UI側が登録 */ onAimHover:null, onHit:null, onGateSelect:null, onPanelReady:null,
+  /* UI側が登録 */ onAimHover:null, onHit:null, onGateSelect:null, onWorkSelect:null, onPanelReady:null,
                    onRobotHover:null, on3DFail:null, onOpeningEnd:null,
 };
 
@@ -287,9 +289,9 @@ function voiceHTML(v){
   const prevLabel = qa ? '前の質問' : '前の段落';
   const nextLabel = qa ? '次の質問' : '次の段落';
   const nav = count > 1 ? `<div class="voice-nav" data-voice-nav>
-      <button type="button" class="voice-nav-btn" data-voice-prev aria-label="${prevLabel}">▲</button>
+      <button type="button" class="voice-nav-btn" data-voice-prev aria-label="${prevLabel}"><span aria-hidden="true">◀</span> 前へ</button>
       <span class="voice-count mono" data-voice-count>1 / ${count}</span>
-      <button type="button" class="voice-nav-btn" data-voice-next aria-label="${nextLabel}">▼</button>
+      <button type="button" class="voice-nav-btn" data-voice-next aria-label="${nextLabel}">次へ <span aria-hidden="true">▶</span></button>
     </div>` : '';
   return `<div class="voice-stage">
     ${photo}
@@ -1255,6 +1257,7 @@ KRC.onHit = (hit, x, y) => {
 
   if (hit.kind === 'panel'){
     panelBeam(hit.from, hit.to);
+    if (hit.from2) panelBeam(hit.from2, hit.to);   // 左右の砲から同時に撃っている
     sfx('hit');
     panelDamage++;
     if (panelDamage >= PANEL_BREAK_HITS){ breakPanel(); }
@@ -1303,6 +1306,25 @@ KRC.onGateSelect = key => {
   const t = THEMES[key];
   setThemeVars(t.color);
   setTimeout(()=>openPanel(key), 160);
+};
+
+/* 作品カードを撃ち割った → コックピットの中にその作品の詳細ページを開く。
+   一覧（games）のページを開いてから詳細に差し替えるので、詳細の
+   「作品一覧へ戻る」でそのまま一覧に戻れる。URLも #game/NNN にそろえる。 */
+KRC.onWorkSelect = id => {
+  if (!(D.GAMES || []).some(g => g.id === id)) return;
+  sfx('gate');
+  score += 100; scoreEl.textContent = score;
+  if (KRC.setPanelGate) KRC.setPanelGate(null);   // 別の板のページを開いていたら、その板を戻す
+  setThemeVars(THEMES.games.color);
+  setTimeout(() => {
+    if (KRC.mode !== 'cockpit') return;          // 待っている間に降りていたら開かない
+    detailGameId = null;
+    openPanel('games');
+    const h = 'game/' + id;
+    if (location.hash.slice(1) === h) openGameDetail(id);
+    else location.hash = h;
+  }, 700);   // 割れて破片が飛び散るのを見せてから開く
 };
 
 addEventListener('pointerdown', e => {
@@ -1463,20 +1485,48 @@ function beep(ctx,t,freq,dur,vol,type='square'){
   g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.001,t+dur);
   o.connect(g).connect(ctx.destination); o.start(t); o.stop(t+dur+.02);
 }
+/* 音の高さを f0 → f1 へ一気に変える音（ビームの「ビュン」、爆発の「ドン」など） */
+function sweep(ctx, t, type, f0, f1, dur, vol, lp){
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t+dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t+dur);
+  let node = o;
+  if (lp){
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass';
+    f.frequency.setValueAtTime(lp[0], t); f.frequency.exponentialRampToValueAtTime(lp[1], t+dur);
+    node = o.connect(f);
+  }
+  node.connect(g).connect(ctx.destination); o.start(t); o.stop(t+dur+.02);
+}
+/* 雑音を短く鳴らす（type と周波数で「パキッ」「ドン」などの質感を変える） */
+function noiseHit(ctx, t, dur, vol, type, f0, f1){
+  const src = ctx.createBufferSource(); src.buffer = noiseBuf(ctx, dur);
+  const f = ctx.createBiquadFilter(); f.type = type;
+  f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1 || f0, t+dur);
+  const g = ctx.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t+dur);
+  src.connect(f).connect(g).connect(ctx.destination); src.start(t); src.stop(t+dur+.02);
+}
 function sfx(kind){
   let ctx; try{ ctx = audio(); }catch{ return; }
   if (ctx.state === 'suspended') ctx.resume();
   const t = ctx.currentTime;
   switch(kind){
-    case 'shot': {
-      const src = ctx.createBufferSource(); src.buffer = noiseBuf(ctx,.22);
-      const f = ctx.createBiquadFilter(); f.type='lowpass';
-      f.frequency.setValueAtTime(3200,t); f.frequency.exponentialRampToValueAtTime(240,t+.2);
-      const g = ctx.createGain(); g.gain.setValueAtTime(.3,t); g.gain.exponentialRampToValueAtTime(.001,t+.22);
-      src.connect(f).connect(g).connect(ctx.destination); src.start(t); src.stop(t+.24);
-      beep(ctx,t,150,.12,.2); break;
-    }
-    case 'hit':   beep(ctx,t,980,.1,.14,'triangle'); break;
+    /* ビームの発射音（ポートフォリオ化で作り直し）。以前は雑音をこもらせた
+       「ボフッ」だけだったので、高い音から一気に下がる「ビュン」を主役にして、
+       左右2門ぶんの厚み（少しずらした2本目）と、腹に来る低音を重ねた。 */
+    case 'shot':
+      sweep(ctx, t, 'sawtooth', 2600, 160, .2, .16, [6000, 700]);
+      sweep(ctx, t+.012, 'square', 1900, 120, .18, .06, [4000, 500]);
+      sweep(ctx, t, 'sine', 140, 42, .16, .38);
+      noiseHit(ctx, t, .05, .14, 'highpass', 3000);
+      break;
+    /* 敵を撃ち落とした音：短い爆発（「ドン」と、崩れる雑音） */
+    case 'hit':
+      noiseHit(ctx, t, .42, .32, 'lowpass', 2200, 140);
+      sweep(ctx, t, 'sine', 95, 32, .32, .34);
+      sweep(ctx, t, 'triangle', 1300, 500, .09, .06);
+      break;
     case 'poke':  beep(ctx,t,420,.09,.10,'triangle'); beep(ctx,t+.06,640,.1,.08,'triangle'); break;
     case 'lock':  beep(ctx,t,1400,.07,.12); beep(ctx,t+.08,2100,.09,.12); break;
     case 'scan':  beep(ctx,t,620,.05,.05); break;
