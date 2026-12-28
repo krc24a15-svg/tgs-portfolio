@@ -124,79 +124,95 @@
 
     prevBtn?.addEventListener('click', () => go(-1));
     nextBtn?.addEventListener('click', () => go(1));
+    /* キーボード：文の箱にフォーカスがあるときだけ、左右キーで送る。
+       上下キーは画面のスクロールのために残す。 */
     cycle.addEventListener('keydown', e => {
-      if (e.key === 'ArrowDown' || e.key === 'PageDown'){ go(1); e.preventDefault(); }
-      else if (e.key === 'ArrowUp' || e.key === 'PageUp'){ go(-1); e.preventDefault(); }
+      if (e.key === 'ArrowRight'){ go(1); e.preventDefault(); }
+      else if (e.key === 'ArrowLeft'){ go(-1); e.preventDefault(); }
     });
 
-    /* ホイール／トラックパッド：1ジェスチャーにつき1段落分だけ進める
-       （矢印ボタンと同じ「1回で1つ」の感覚に揃える）。端まで来ていたら
-       ページ本体のスクロールへ譲る（preventDefaultしない）。 */
-    let wheelLocked = false;
-    cycle.addEventListener('wheel', e => {
-      const dir = e.deltaY > 0 ? 1 : -1;
-      const atEnd = (dir === 1 && idx === paras.length - 1) || (dir === -1 && idx === 0);
-      if (atEnd) return;
-      e.preventDefault();
-      if (wheelLocked || locked) return;
-      if (go(dir)){
-        wheelLocked = true;
-        setTimeout(() => { wheelLocked = false; }, reduce ? 150 : 500);
-      }
-    }, {passive:false});
+    /* 「続きがある」と気づいてもらうため、画面に入ったときに一度だけ
+       「次へ」ボタンを光らせる */
+    if (nextBtn && 'IntersectionObserver' in window && !reduce){
+      const io = new IntersectionObserver(entries => {
+        if (!entries.some(en => en.isIntersecting)) return;
+        io.disconnect();
+        setTimeout(() => {
+          if (idx !== 0) return;              // もう自分で送っていたら光らせない
+          nextBtn.classList.add('hint');
+          setTimeout(() => nextBtn.classList.remove('hint'), 2400);
+        }, 600);
+      }, {threshold:.6});
+      io.observe(stage);
+    }
 
-    /* タッチ／マウスのドラッグ：指の移動量をそのまま現在の段落に反映し、
-       進む先の段落を裏から追従させる。離した時点で移動量が閾値を超えて
-       いれば go()、超えなければ元の位置へ戻す。 */
-    let dragging = false, startY = 0, dragDy = 0, dragDir = 0, dragNeighbor = null;
+    /* 以前はホイールと縦ドラッグでも文を送っていたが、文の上でホイールを
+       回したりスマホで縦になぞったりすると、画面が進まなくなっていた
+       （スマホは最後の段落まで行っても画面が一切動かなかった）。
+       今は「ホイール・縦の指の動き＝画面のスクロール」「ボタン・横スワイプ＝文の送り」
+       と役割を分けている（ポートフォリオ化で変更）。
+       横スワイプはタッチのときだけ。縦の動きはブラウザに任せる（CSSで touch-action:pan-y）。 */
+    let dragging = false, startX = 0, startY = 0, dragDx = 0, dragDir = 0, dragNeighbor = null, horiz = null;
+    const boxW = () => cycle.clientWidth || 1;
     function neighborAt(dir){
       const n = idx + dir;
       return (n >= 0 && n < paras.length) ? paras[n] : null;
     }
+    function clearNeighbor(){
+      if (dragNeighbor){ dragNeighbor.style.transform = ''; dragNeighbor.style.opacity = ''; dragNeighbor.style.transition = ''; }
+      dragNeighbor = null;
+    }
     function dragStart(e){
-      if (locked || e.pointerType === 'mouse' && e.button !== 0) return;
-      dragging = true; startY = e.clientY; dragDy = 0; dragDir = 0; dragNeighbor = null;
-      try { cycle.setPointerCapture(e.pointerId); } catch {}
+      if (locked || e.pointerType !== 'touch') return;
+      dragging = true; horiz = null;
+      startX = e.clientX; startY = e.clientY; dragDx = 0; dragDir = 0; dragNeighbor = null;
     }
     function dragMove(e){
       if (!dragging) return;
-      let dy = e.clientY - startY;
-      const dir = dy < 0 ? 1 : -1; // 上へドラッグ＝次へ、下へドラッグ＝前へ
+      let dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      /* 最初の数pxで「横か縦か」を決める。縦なら何もしない（画面のスクロールになる） */
+      if (horiz === null){
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        horiz = Math.abs(dx) > Math.abs(dy) * 1.2;
+        if (!horiz){ dragging = false; return; }
+      }
+      const dir = dx < 0 ? 1 : -1;       // 左へスワイプ＝次へ、右へ＝前へ
       const atEnd = (dir === 1 && idx === paras.length - 1) || (dir === -1 && idx === 0);
-      if (atEnd) dy *= 0.35; // 端はラバーバンドで軽く抵抗をつける
+      if (atEnd) dx *= 0.35;             // 端は軽く抵抗をつける
       if (dragDir !== dir){
-        if (dragNeighbor){ dragNeighbor.style.transform = ''; dragNeighbor.style.opacity = ''; dragNeighbor.style.transition = ''; }
+        clearNeighbor();
         dragDir = dir;
         dragNeighbor = atEnd ? null : neighborAt(dir);
       }
-      dragDy = dy;
+      dragDx = dx;
       const curEl = paras[idx];
-      const progress = boxH ? Math.min(1, Math.abs(dy) / boxH) : 0;
+      const progress = Math.min(1, Math.abs(dx) / boxW());
       curEl.style.transition = 'none';
-      curEl.style.transform = `translateY(${dy}px)`;
+      curEl.style.transform = `translateX(${dx}px)`;
       curEl.style.opacity = String(1 - progress * 0.85);
       if (dragNeighbor){
-        const from = dir === 1 ? boxH : -boxH;
+        const from = dir === 1 ? boxW() * .5 : -boxW() * .5;
         dragNeighbor.style.transition = 'none';
-        dragNeighbor.style.transform = `translateY(${from + dy}px)`;
+        dragNeighbor.style.transform = `translateX(${from + dx * .5}px)`;
         dragNeighbor.style.opacity = String(progress);
       }
-      e.preventDefault();
     }
     function dragEnd(){
       if (!dragging) return;
       dragging = false;
-      const threshold = Math.max(40, Math.min(90, boxH * 0.22));
-      const commit = dragDir !== 0 && Math.abs(dragDy) > threshold;
+      if (!horiz){ return; }
+      const threshold = Math.max(40, Math.min(90, boxW() * 0.18));
+      const commit = dragDir !== 0 && Math.abs(dragDx) > threshold;
       /* render()がtransform/opacity/transitionを一括でクリアし、直前の
          ドラッグ位置から新しいクラスの位置へ滑らかに戻す／進める。 */
       if (!(commit && go(dragDir))) render();
-      dragDir = 0; dragDy = 0; dragNeighbor = null;
+      dragDir = 0; dragDx = 0; dragNeighbor = null;
     }
     cycle.addEventListener('pointerdown', dragStart);
     cycle.addEventListener('pointermove', dragMove);
     cycle.addEventListener('pointerup', dragEnd);
-    cycle.addEventListener('pointercancel', dragEnd);
+    cycle.addEventListener('pointercancel', () => { if (dragging && horiz) render(); dragging = false; clearNeighbor(); });
 
     measure();
     render();
@@ -292,9 +308,9 @@
         <span class="corners"></span><span class="brk"></span>
       </div>` : '';
     const nav = list.length > 1 ? `<div class="voice-nav" data-voice-nav>
-        <button type="button" class="voice-nav-btn" data-voice-prev aria-label="前の段落">▲</button>
+        <button type="button" class="voice-nav-btn" data-voice-prev aria-label="前の段落"><span aria-hidden="true">◀</span> 前へ</button>
         <span class="voice-count mono" data-voice-count>1 / ${list.length}</span>
-        <button type="button" class="voice-nav-btn" data-voice-next aria-label="次の段落">▼</button>
+        <button type="button" class="voice-nav-btn" data-voice-next aria-label="次の段落">次へ <span aria-hidden="true">▶</span></button>
       </div>` : '';
     return `<div class="voice-stage">
       ${photo}

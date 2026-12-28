@@ -469,12 +469,13 @@ body.cockpit .hero-scroll-hint{display:none}
 /* 「録っている最中」感の点滅ドット。.badge .dotled と同じ@keyframes blinkを流用 */
 .voice-label .rec-dot{width:6px;height:6px;border-radius:50%;background:currentColor;animation:blink 1.3s infinite}
 
+/* touch-action:pan-y … 縦の指の動きは画面のスクロールに使い、横の動きだけJSが
+   文の送りに使う。以前は none で、文の上をなぞっても画面が動かなかった。 */
 .voice-cycle{
   position:relative;overflow:hidden;
   border-left:2px solid var(--theme-line-2);
-  touch-action:none;cursor:grab;
+  touch-action:pan-y;
 }
-.voice-cycle:active{cursor:grabbing}
 .voice-cycle:focus-visible{outline:1px solid var(--theme);outline-offset:2px}
 /* top+left+rightだけ固定し、bottomは指定しない＝高さは中身に応じたauto。
    以前ここをinset:0（top/bottom両方0）にしていたせいで、JSがscrollHeight
@@ -485,15 +486,15 @@ body.cockpit .hero-scroll-hint{display:none}
   position:absolute;top:0;left:1.4rem;right:0;margin:0;
   font-family:var(--font-body);font-weight:700;color:var(--ink);
   font-size:clamp(1.05rem,2vw,1.4rem);line-height:1.85;letter-spacing:.01em;
-  opacity:0;transform:translateY(40px);
+  opacity:0;transform:translateX(40px);
   transition:opacity .5s var(--ease-out),transform .5s var(--ease-out);
   will-change:opacity,transform;
 }
-.voice-para.on{opacity:1;transform:translateY(0)}
+.voice-para.on{opacity:1;transform:translateX(0)}
 /* 既読（現在より前）は上へ抜けた状態で待機。まだ出番前（デフォルト）は
    下で待機。これでcurrentが進むたびに「上へ消える／下から現れる」が
    自然に起きる。 */
-.voice-para.before{opacity:0;transform:translateY(-40px)}
+.voice-para.before{opacity:0;transform:translateX(-40px)}
 .voice-para.voice-qa{display:flex;flex-direction:column;gap:1.1rem;font-weight:400}
 .voice-qa-row{display:flex;align-items:flex-start;gap:.9rem}
 .voice-qa-badge{
@@ -514,11 +515,20 @@ body.cockpit .hero-scroll-hint{display:none}
 /* 送りボタン＋件数。段落が2つ以上あるページでだけ描かれる（main.js側）。
    ホイール／スワイプが効かない環境でも必ず全段落へ辿り着けるようにする。 */
 .voice-nav{display:flex;align-items:center;gap:.9rem;margin:.9rem 0 0 1.4rem}
+/* 以前は ▲▼ だけの小さな四角で、送れることに気づきにくかった。
+   文字付きにして押しやすい大きさにした（ポートフォリオ化で変更）。 */
 .voice-nav-btn{
-  width:2rem;height:2rem;display:grid;place-items:center;flex:none;
+  min-height:2.5rem;padding:0 1rem;display:inline-flex;align-items:center;gap:.45rem;flex:none;
   border:1px solid var(--theme-line-2);background:transparent;color:var(--theme);
-  font-size:.72rem;line-height:1;cursor:pointer;
-  transition:border-color .2s,background .2s,opacity .2s;
+  font-family:var(--font-body);font-size:.9rem;font-weight:700;line-height:1;cursor:pointer;
+  transition:border-color .2s,background .2s,opacity .2s,box-shadow .2s;
+}
+.voice-nav-btn span{font-size:.7em}
+/* 画面に入ったときに一度だけ光らせる（home-extras.js が .hint を付け外しする） */
+.voice-nav-btn.hint{animation:voiceHint 1.2s ease-in-out 2}
+@keyframes voiceHint{
+  0%,100%{box-shadow:0 0 0 0 transparent;background:transparent}
+  50%{box-shadow:0 0 16px color-mix(in srgb, var(--theme) 55%, transparent);background:var(--theme-soft);border-color:var(--theme)}
 }
 .voice-nav-btn:hover{border-color:var(--theme);background:var(--theme-soft)}
 .voice-nav-btn:disabled{opacity:.3;cursor:default;pointer-events:none}

@@ -289,9 +289,9 @@ function voiceHTML(v){
   const prevLabel = qa ? '前の質問' : '前の段落';
   const nextLabel = qa ? '次の質問' : '次の段落';
   const nav = count > 1 ? `<div class="voice-nav" data-voice-nav>
-      <button type="button" class="voice-nav-btn" data-voice-prev aria-label="${prevLabel}">▲</button>
+      <button type="button" class="voice-nav-btn" data-voice-prev aria-label="${prevLabel}"><span aria-hidden="true">◀</span> 前へ</button>
       <span class="voice-count mono" data-voice-count>1 / ${count}</span>
-      <button type="button" class="voice-nav-btn" data-voice-next aria-label="${nextLabel}">▼</button>
+      <button type="button" class="voice-nav-btn" data-voice-next aria-label="${nextLabel}">次へ <span aria-hidden="true">▶</span></button>
     </div>` : '';
   return `<div class="voice-stage">
     ${photo}
