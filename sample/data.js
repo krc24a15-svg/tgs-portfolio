@@ -49,7 +49,7 @@ const GAMES = [
     ],
     "teamIntro": null,
     "noteUrl": "link-sample.html?type=note",
-    "steamUrl": "link-sample.html?type=steam"
+    "steamUrl": "https://store.steampowered.com/app/4871760/Space_Phantom/"
   },
   {
     "id": "002",
