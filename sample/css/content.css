@@ -791,8 +791,18 @@ body.cockpit .hero-scroll-hint{display:none}
 
 .genre-picker{
   display:grid;grid-auto-flow:column;grid-auto-columns:4.4rem;justify-content:start;
-  gap:.5rem;overflow-x:auto;padding-bottom:.3rem;margin:0 0 1.3rem;
-  scrollbar-width:thin;
+  gap:.5rem;overflow-x:auto;padding-bottom:.5rem;margin:0 0 1.3rem;
+}
+/* 画面が狭いとジャンルの列が横にはみ出してスクロールになる。OS標準の灰色のバーは
+   暗い画面から浮くので、ページ全体の縦のバー（base.css）と同じくテーマ色にそろえる。
+   Chrome 121以降は scrollbar-width / scrollbar-color を書くと ::-webkit-scrollbar が
+   無視されるため、それらは ::-webkit-scrollbar を持たないブラウザ（Firefox）にだけ当てる。 */
+.genre-picker::-webkit-scrollbar{height:6px}
+.genre-picker::-webkit-scrollbar-track{background:var(--line);border-radius:99px}
+.genre-picker::-webkit-scrollbar-thumb{background:var(--theme-line-2);border-radius:99px}
+.genre-picker::-webkit-scrollbar-thumb:hover{background:var(--theme)}
+@supports not selector(::-webkit-scrollbar){
+  .genre-picker{scrollbar-width:thin;scrollbar-color:var(--theme-line-2) transparent}
 }
 .genre-btn{
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.35rem;
